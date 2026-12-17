@@ -1,0 +1,5 @@
+# Fixed outbound translations (Chinese<TAB>lang<TAB>target text).
+# Optional: pin whole sentences the engine keeps mistranslating.
+# One sentence per line; lang = ja / en / ko / *.
+# Example:
+# 你好	ja	こんにちは

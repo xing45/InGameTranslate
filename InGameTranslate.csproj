@@ -1,0 +1,119 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <AssemblyName>InGameTranslate</AssemblyName>
+    <RootNamespace>InGameTranslate</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Configurations>Debug;Release</Configurations>
+    <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- gogh install folder (contains MelonLoader\ and gogh_Data\).
+         Resolution order: -p:GameDir=...  >  environment variable GOGH_GAME_DIR  >  default Steam path. -->
+    <GameDir Condition="'$(GameDir)' == '' and '$(GOGH_GAME_DIR)' != ''">$(GOGH_GAME_DIR)</GameDir>
+    <GameDir Condition="'$(GameDir)' == ''">$(MSBuildProgramFiles32)\Steam\steamapps\common\gogh Focus with Your Avatar</GameDir>
+    <MelonLoaderDir>$(GameDir)\MelonLoader\net6</MelonLoaderDir>
+    <Il2CppDir>$(GameDir)\MelonLoader\Il2CppAssemblies</Il2CppDir>
+    <!-- ModSettingsHub.Api.dll (from the ModSettingsHub mod). Default: the copy installed in Mods\. Override with -p:ModSettingsHubApi=... -->
+    <ModSettingsHubApi Condition="'$(ModSettingsHubApi)' == ''">$(GameDir)\Mods\ModSettingsHub.Api.dll</ModSettingsHubApi>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="MelonLoader">
+      <HintPath>$(MelonLoaderDir)\MelonLoader.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(MelonLoaderDir)\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Il2CppInterop.Runtime">
+      <HintPath>$(MelonLoaderDir)\Il2CppInterop.Runtime.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="Il2Cppmscorlib">
+      <HintPath>$(Il2CppDir)\Il2Cppmscorlib.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Il2CppSystem">
+      <HintPath>$(Il2CppDir)\Il2CppSystem.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine">
+      <HintPath>$(Il2CppDir)\UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(Il2CppDir)\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UI">
+      <HintPath>$(Il2CppDir)\UnityEngine.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UIModule">
+      <HintPath>$(Il2CppDir)\UnityEngine.UIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.InputLegacyModule">
+      <HintPath>$(Il2CppDir)\UnityEngine.InputLegacyModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.TextRenderingModule">
+      <HintPath>$(Il2CppDir)\UnityEngine.TextRenderingModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.IMGUIModule">
+      <HintPath>$(Il2CppDir)\UnityEngine.IMGUIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.ImageConversionModule">
+      <HintPath>$(Il2CppDir)\UnityEngine.ImageConversionModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.InputSystem">
+      <HintPath>$(Il2CppDir)\Unity.InputSystem.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.TextMeshPro">
+      <HintPath>$(Il2CppDir)\Unity.TextMeshPro.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Il2CppDomainAssemblyDefinition">
+      <HintPath>$(Il2CppDir)\Il2CppDomainAssemblyDefinition.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Il2CppBehaviourAssemblyDefinition">
+      <HintPath>$(Il2CppDir)\Il2CppBehaviourAssemblyDefinition.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Il2CppViewAssemblyDefinition">
+      <HintPath>$(Il2CppDir)\Il2CppViewAssemblyDefinition.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="ModSettingsHub.Api">
+      <HintPath>$(ModSettingsHubApi)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="resources\dict.tsv" />
+    <EmbeddedResource Include="resources\out_fixed.tsv" />
+    <EmbeddedResource Include="resources\in_fixed.tsv" />
+    <EmbeddedResource Include="resources\t2s.tsv" />
+    <EmbeddedResource Include="resources\icon_magnifier.bytes" />
+    <EmbeddedResource Include="resources\icon_book.bytes" />
+    <EmbeddedResource Include="resources\icon_book_open.bytes" />
+  </ItemGroup>
+
+  <Target Name="GameDirCheck" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('$(GameDir)\MelonLoader\net6\MelonLoader.dll')" Text="gogh + MelonLoader were not found under GameDir='$(GameDir)'. Pass -p:GameDir=&quot;path\to\gogh Focus with Your Avatar&quot; or set the GOGH_GAME_DIR environment variable." />
+    <Error Condition="!Exists('$(ModSettingsHubApi)')" Text="ModSettingsHub.Api.dll not found at '$(ModSettingsHubApi)'. Install the ModSettingsHub mod (it ships ModSettingsHub.Api.dll in Mods\) or pass -p:ModSettingsHubApi=&quot;path\to\ModSettingsHub.Api.dll&quot;." />
+  </Target>
+</Project>

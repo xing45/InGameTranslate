@@ -1,0 +1,5 @@
+# Fixed inbound translations (source<TAB>translation).
+# Optional: pin whole sentences the engine keeps mistranslating.
+# One sentence per line; trailing punctuation is optional on lookup.
+# Example:
+# ありがとう	谢谢
