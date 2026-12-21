@@ -2,7 +2,7 @@
 
 `gogh Focus with Your Avatar` 的 MelonLoader Mod：**游戏内实时翻译**。拦截 TextMeshPro 的文本设置，把游戏里的外文（名牌、任务板、聊天框等）替换成中文；内置词典优先，查不到再走在线引擎；另带「中→外翻译」输入面板和「翻译记录」面板。
 
-- 当前版本：**0.9.88**（gogh 4.1.2 环境构建，MelonLoader 0.7.3 / net6）
+- 当前版本：**0.9.89**（gogh 4.1.2 环境构建，MelonLoader 0.7.3 / net6）
 - 作者：XingMang
 - 依赖：MelonLoader（net6）+ [ModSettingsHub](https://github.com/xing45/ModSettingsHub)（提供 `ModSettingsHub.Api.dll`，用于热键注册/改绑；没有它 Mod 仍能跑，只是热键改绑不可用）
 

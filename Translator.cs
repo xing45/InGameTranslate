@@ -42,6 +42,8 @@ namespace InGameTranslate
         private static readonly Dictionary<string, float> PendingSince = new Dictionary<string, float>(StringComparer.Ordinal);
         private const float RETRY_DELAY = 15f;
         private const int MAX_RETRY = 5;
+        // Texts whose online request failed, and when to retry automatically (waiters stay registered).
+        private static readonly Dictionary<string, float> RetryAt = new Dictionary<string, float>(StringComparer.Ordinal);
         private static readonly Dictionary<string, List<Waiter>> Waiters = new Dictionary<string, List<Waiter>>(StringComparer.Ordinal);
         private static readonly HashSet<string> InQueue = new HashSet<string>(StringComparer.Ordinal);
         private static readonly Queue<ApplyJob> ApplyQueue = new Queue<ApplyJob>();
@@ -86,7 +88,7 @@ namespace InGameTranslate
         // Checked before the engine so sentences it keeps mistranslating come out exactly right.
         private static readonly Dictionary<string, string> OutFixed = new Dictionary<string, string>(StringComparer.Ordinal);
         // Whole-sentence fixed INBOUND translations (embedded in_fixed.tsv, key = Japanese).
-        // A short reply made the engine return a bare "!", so pin the whole sentence.
+        // A short reply like "です！" made the engine return a bare "!", so pin the whole sentence.
         private static readonly Dictionary<string, string> InFixed = new Dictionary<string, string>(StringComparer.Ordinal);
         private static readonly char[] FixedTail = { '。', '！', '？', '!', '?', '.', '~', '～', '…', ' ', '）', ')' };
         private static readonly StringBuilder RecordBuf = new StringBuilder();
@@ -359,7 +361,7 @@ namespace InGameTranslate
 
         /// <summary>One inbound correction: replace <see cref="Wrong"/> with <see cref="Right"/> in the
         /// Chinese translation, optionally only when the Japanese source contains
-        /// <see cref="OnlyWhenSourceHas"/> (e.g. a kana word the engine misreads must not trigger when the source has another word).</summary>
+        /// <see cref="OnlyWhenSourceHas"/> (e.g. はなせ -> 放开我, never 話せ -> 放开我).</summary>
         private sealed class FixRule
         {
             public string Wrong;
@@ -371,27 +373,27 @@ namespace InGameTranslate
         // work on a fresh install and when the user's file has no such line.
         private static readonly FixRule[] BuiltinGlossary = new FixRule[]
         {
-            // Bare kana can be misread as another word by the engine; pin the meaning when the source contains that kana.
+            // はなせ / 放せ = "let me go". Youdao reads the bare kana as 話せ and returns "说出来".
             new FixRule { Wrong = "\u8bf4\u51fa\u6765", Right = "\u653e\u5f00\u6211", OnlyWhenSourceHas = "\u306f\u306a\u305b" },
             new FixRule { Wrong = "\u8bf4\u51fa\u6765", Right = "\u653e\u5f00\u6211", OnlyWhenSourceHas = "\u653e\u305b" },
-            // The engine misreads some adverbs; pin the real meaning when the source contains that word.
-            // (two common wrong renderings are listed below).
+            // 寝るまでまったり = "chill until bedtime". The engine reads まったり as 寝 and
+            // returns 一直睡到睡觉 / 躺着睡觉, so pin the real meaning.
             new FixRule { Wrong = "\u4e00\u76f4\u7761\u5230\u7761\u89c9", Right = "\u7761\u524d\u4e00\u76f4\u60a0\u95f2\u5730\u5f85\u7740", OnlyWhenSourceHas = "\u307e\u3063\u305f\u308a" },
             new FixRule { Wrong = "\u8eba\u7740\u7761\u89c9", Right = "\u7761\u524d\u4e00\u76f4\u60a0\u95f2\u5730\u5f85\u7740", OnlyWhenSourceHas = "\u307e\u3063\u305f\u308a" },
-            // Proper noun: keep the original, do not transliterate it.
+            // マヨスパ is a proper noun (room/term): keep the original, don't transliterate it.
             new FixRule { Wrong = "\u9a6c\u7ea6\u65af\u5e15", Right = "\u30de\u30e8\u30b9\u30d1", OnlyWhenSourceHas = "\u30de\u30e8\u30b9\u30d1" },
             new FixRule { Wrong = "\u8ff7\u60d1spa", Right = "\u30de\u30e8\u30b9\u30d1", OnlyWhenSourceHas = "\u30de\u30e8\u30b9\u30d1" },
             // MTG in this game is "meeting"; the engine renders it as the card game.
             new FixRule { Wrong = "\u4e07\u667a\u724c", Right = "MTG", OnlyWhenSourceHas = "MTG" },
             new FixRule { Wrong = "\u9b54\u6cd5\u98ce\u4e91\u4f1a", Right = "MTG", OnlyWhenSourceHas = "MTG" },
-            // Compound phrase the engine splits wrongly; pin the real meaning.
+            // おしごとハッピー残業 = "happy at work, still doing overtime".
             new FixRule { Wrong = "\u5feb\u4e50\u5de5\u4f5c\u52a0\u73ed", Right = "\u5de5\u4f5c\u5f00\u5fc3\uff0c\u52a0\u73ed\u4e2d", OnlyWhenSourceHas = "\u304a\u3057\u3054\u3068\u30cf\u30c3\u30d4\u30fc" },
             new FixRule { Wrong = "\u5de5\u4f5c\u5feb\u4e50\u52a0\u73ed", Right = "\u5de5\u4f5c\u5f00\u5fc3\uff0c\u52a0\u73ed\u4e2d", OnlyWhenSourceHas = "\u304a\u3057\u3054\u3068\u30cf\u30c3\u30d4\u30fc" },
             new FixRule { Wrong = "\u5feb\u4e50\u7684\u5de5\u4f5c\u52a0\u73ed", Right = "\u5de5\u4f5c\u5f00\u5fc3\uff0c\u52a0\u73ed\u4e2d", OnlyWhenSourceHas = "\u304a\u3057\u3054\u3068\u30cf\u30c3\u30d4\u30fc" },
-            // Colloquial shortenings the engine misreads; pin the real meaning.
+            // おシャワ = shower (user wording: 洗澡); 腹パンおしご = full belly, off to work.
             new FixRule { Wrong = "\u4e43\u6c99\u534e", Right = "\u6d17\u6fa1", OnlyWhenSourceHas = "\u304a\u30b7\u30e3\u30ef" },
             new FixRule { Wrong = "\u57ab\u809a\u5b50", Right = "\u5403\u9971\u4e86\u53bb\u5de5\u4f5c", OnlyWhenSourceHas = "\u8179\u30d1\u30f3" },
-            // Question the engine mis-parsed; pin the real meaning.
+            // SNSでどんなカスタムしているか情報収集しなければ -> the engine asked "what info to collect".
             new FixRule { Wrong = "\u8981\u6536\u96c6\u600e\u6837\u7684\u5b9a\u5236\u4fe1\u606f", Right = "\u5f97\u6536\u96c6\u5927\u5bb6\u505a\u4e86\u4ec0\u4e48\u81ea\u5b9a\u4e49\u88c5\u626e\u7684\u60c5\u62a5", OnlyWhenSourceHas = "\u60c5\u5831\u53ce\u96c6" },
             new FixRule { Wrong = "\u8981\u6536\u96c6\u4ec0\u4e48\u6837\u7684\u5b9a\u5236\u4fe1\u606f", Right = "\u5f97\u6536\u96c6\u5927\u5bb6\u505a\u4e86\u4ec0\u4e48\u81ea\u5b9a\u4e49\u88c5\u626e\u7684\u60c5\u62a5", OnlyWhenSourceHas = "\u60c5\u5831\u53ce\u96c6" },
         };
@@ -447,7 +449,7 @@ namespace InGameTranslate
         /// <summary>
         /// Loads the embedded whole-sentence table (out_fixed.tsv: Chinese&lt;TAB&gt;lang&lt;TAB&gt;text).
         /// A hit returns that text unchanged, bypassing the online engine, so a sentence the engine
-        /// keeps mistranslating (wrong subject, wrong direction, dropped words ...)
+        /// keeps mistranslating (wrong subject, wrong direction of 来/去, missing 私のところ, ...)
         /// stays correct. The trailing punctuation of the key is optional when looking up.
         /// </summary>
         private static void LoadOutFixed()
@@ -503,7 +505,7 @@ namespace InGameTranslate
         /// <summary>
         /// Loads the embedded whole-sentence inbound table (in_fixed.tsv: Japanese&lt;TAB&gt;Chinese).
         /// A hit returns that Chinese directly and bypasses the engine, so short replies the engine
-        /// mangles (short replies come back as a bare "!") stay correct. Trailing punctuation is optional.
+        /// mangles ("です！" came back as a bare "!") stay correct. Trailing punctuation is optional.
         /// </summary>
         private static void LoadInFixed()
         {
@@ -603,9 +605,9 @@ namespace InGameTranslate
         /// <summary>
         /// Optional 4th-column substitution applied to the FINISHED outbound translation. The source
         /// injection (ApplyOutGlossary) is what keeps the machine translation grammatical, but the
-        /// engine can drop or re-script the injected word (e.g. one kana form disappears while another
-        /// survives). So a rule may inject a machine-friendly form and then declare the exact
-        /// text to show.
+        /// engine can drop or re-script the injected word (e.g. hiragana "ことり" disappears, katakana
+        /// "コトリ" survives). So a rule may inject a machine-friendly form and then declare the exact
+        /// text to show (e.g. inject "コトリ", display "ことり").
         /// </summary>
         private static string ApplyOutDisplay(string result, string lang)
         {
@@ -753,6 +755,7 @@ namespace InGameTranslate
             string pin = LookupInFixed(value);
             if (pin != null)
             {
+                AddWaiter(value, inst, sender);
                 if (!InQueue.Add(value)) return;
                 ApplyQueue.Enqueue(new ApplyJob { Inst = inst, Text = value, Sender = sender, Preset = pin, Engine = "fixed" });
                 return;
@@ -784,6 +787,10 @@ namespace InGameTranslate
                 }
                 return;
             }
+            // Register every label showing this text as a waiter BEFORE the queue dedupe: same-frame
+            // duplicates (chat bubble + overhead nameplate share one message) used to be dropped by
+            // InQueue and stayed untranslated until the next rescan.
+            AddWaiter(value, inst, sender);
             if (!InQueue.Add(value)) return;
             ApplyQueue.Enqueue(new ApplyJob { Inst = inst, Text = value, Sender = sender });
         }
@@ -1254,15 +1261,63 @@ namespace InGameTranslate
             if (Verbose) MelonLogger.Msg("[InGameTranslate] harvest names " + sw.ElapsedMilliseconds + " ms");
         }
 
-        private static void Enqueue(string value, TMP_Text inst, SenderInfo sender)
+        private static void AddWaiter(string value, TMP_Text inst, SenderInfo sender)
         {
-            if (Waiters.Count >= MAX_WAITERS) { FailedUntil[value] = Time.realtimeSinceStartup + RETRY_DELAY; return; }
+            if (value == null || inst == null) return;
             List<Waiter> list;
             if (!Waiters.TryGetValue(value, out list)) { list = new List<Waiter>(); Waiters[value] = list; }
+            if (list.Count >= MAX_WAITERS) return;
+            int iid = 0; try { iid = inst.GetInstanceID(); } catch { }
+            for (int i = 0; i < list.Count; i++)
+            {
+                Waiter w = list[i];
+                if (w == null || w.Inst == null) continue;
+                if (ReferenceEquals(w.Inst, inst)) return;
+                if (iid != 0)
+                {
+                    int j = 0; try { j = w.Inst.GetInstanceID(); } catch { }
+                    if (j == iid) return;
+                }
+            }
             list.Add(new Waiter { Inst = inst, Sender = sender });
-            if (!Pending.Add(value)) return;
-            PendingSince[value] = Time.realtimeSinceStartup;
+        }
+
+        private static void StartWorker(string value, float now)
+        {
+            if (value == null || !Pending.Add(value)) return;
+            PendingSince[value] = now;
             ThreadPool.QueueUserWorkItem(WorkerEntry, value);
+        }
+
+        private static void Enqueue(string value, TMP_Text inst, SenderInfo sender)
+        {
+            AddWaiter(value, inst, sender);
+            float now = Time.realtimeSinceStartup;
+            float ra;
+            if (RetryAt.TryGetValue(value, out ra))
+            {
+                if (now < ra) return;               // a retry for this text is already scheduled
+                RetryAt.Remove(value);
+                FailedUntil.Remove(value);
+            }
+            if (Pending.Contains(value)) return;
+            StartWorker(value, now);
+        }
+
+        private static void ApplyToWaiters(TMP_Text inst, string original, string translated)
+        {
+            ApplyIfShowing(inst, original, translated);
+            List<Waiter> list;
+            if (Waiters.TryGetValue(original, out list))
+            {
+                Waiters.Remove(original);
+                if (list != null)
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        Waiter w = list[i];
+                        if (w != null) ApplyIfShowing(w.Inst, original, translated);
+                    }
+            }
         }
 
         private static void WorkerEntry(object state)
@@ -1320,14 +1375,18 @@ namespace InGameTranslate
         private static string TranslateMixed(string text)
         {
             // Mask known player names FIRST so they neither split a script run (splitting used to
-            // break the sentence grammar and duplicate the subject) nor get translated by the engine.
-            // (the engine keeps the neutral marker used below verbatim).
+            // break the sentence grammar and duplicate the subject: "私はxingが悪意を…" came out as
+            // "我xing我不认为我有恶意行为") nor get translated by the engine ("xing" alone -> 兴).
             // The engine keeps the neutral "[N]" marker verbatim, so the name is restored untouched.
             var maskMap = new List<KeyValuePair<string, string>>();
-            string masked = MaskNames(text, maskMap);
+            // 2026-12-21: mask real TMP rich-text tags (<color=...>, <sprite ...>, </...>) as [n] markers
+            // so engines never translate tag names/attributes. A plain "<3" is NOT a tag and stays in
+            // the text (it used to make the whole message skip translation).
+            string noTags = MaskTags(text, maskMap);
+            string masked = MaskNames(noTags, maskMap);
 
-            // Japanese sentences often embed a Latin name. Sending the Latin run as
-            // its own segment makes the engine translate the name and duplicates the
+            // Japanese sentences often embed a Latin name ("私はxingが…"). Sending the Latin run as
+            // its own segment makes the engine translate the name ("xing" -> 兴) and duplicates the
             // subject. When kana is present, fold Latin runs into the CJK run so the WHOLE sentence
             // is translated at once (the engine keeps an embedded Latin name verbatim). Hangul/
             // Cyrillic mixes stay separate - sending a Han+Hangul mix whole was proven to garble.
@@ -1426,10 +1485,10 @@ namespace InGameTranslate
         }
 
         // Korean particles. When a script run starts with one of these and the preceding run was
-        // kept untranslated (e.g. a masked name followed by a particle), the particle is
-        // orphaned at the head of the segment. Engines then hallucinate a wrong translation;
-        // the same text without the bare particle translates correctly.
-        // (verified on 4.1.x).
+        // kept untranslated (e.g. the Han name in "星茫" + "은 정말 귀여워요..."), the particle is
+        // orphaned at the head of the segment. Engines then hallucinate: Youdao returned
+        // "《妈妈咪呀》真的很可爱。像天使一样。" for "은 정말 귀여워요. 천사 같아요." while the same
+        // text without the bare particle translated correctly. Verified 2026-09-29.
         private static readonly HashSet<string> KoreanParticles = new HashSet<string>(StringComparer.Ordinal)
         {
             "\uc740", "\ub294", "\uc774", "\uac00", "\uc744", "\ub97c", "\uc758", "\uc5d0", "\uc640", "\uacfc",
@@ -1476,6 +1535,38 @@ namespace InGameTranslate
                 HarvestNames();
             }
 
+            // 0) automatic retry for failed online translations (network hiccup / rate limit).
+            //    The waiters are kept, so one transient failure no longer leaves that line untranslated.
+            if (RetryAt.Count > 0)
+            {
+                float nowR = Time.realtimeSinceStartup;
+                int started = 0;
+                List<string> due = null;
+                foreach (var kv in RetryAt)
+                {
+                    if (nowR >= kv.Value)
+                    {
+                        if (due == null) due = new List<string>();
+                        due.Add(kv.Key);
+                    }
+                }
+                if (due != null)
+                {
+                    for (int di = 0; di < due.Count; di++)
+                    {
+                        string key = due[di];
+                        RetryAt.Remove(key);
+                        float until;
+                        if (FailedUntil.TryGetValue(key, out until) && nowR < until) { RetryAt[key] = until; continue; }
+                        if (!Waiters.ContainsKey(key) || Pending.Contains(key)) continue;
+                        if (started >= 2) { RetryAt[key] = nowR + 0.5f; continue; }
+                        FailedUntil.Remove(key);
+                        StartWorker(key, nowR);
+                        started++;
+                    }
+                }
+            }
+
             // 1) texts queued by the postfix: resolve and apply OUTSIDE the patched call stack.
             //    (Never set TMP text from inside the Harmony postfix - that re-enters the
             //     managed<->il2cpp trampoline and can overflow the stack.)
@@ -1483,10 +1574,27 @@ namespace InGameTranslate
             {
                 ApplyJob job = ApplyQueue.Dequeue();
                 InQueue.Remove(job.Text);
-                if (job.Preset != null) { Record(job.Text, job.Preset, job.Engine ?? "own", job.Sender); ApplyIfShowing(job.Inst, job.Text, job.Preset); continue; }
+                if (job.Preset != null)
+                {
+                    Record(job.Text, job.Preset, job.Engine ?? "own", job.Sender);
+                    ApplyToWaiters(job.Inst, job.Text, job.Preset);
+                    continue;
+                }
                 string dt;
-                if (Cache.TryGetValue(job.Text, out dt) && dt != job.Text) { dt = ApplyGlossary(dt, job.Text); Record(job.Text, dt, "cache", job.Sender); ApplyIfShowing(job.Inst, job.Text, dt); continue; }
-                if (UseBuiltinDict && Dict.TryGetValue(job.Text, out dt) && dt != job.Text) { dt = ApplyGlossary(dt, job.Text); Record(job.Text, dt, "dict", job.Sender); ApplyIfShowing(job.Inst, job.Text, dt); continue; }
+                if (Cache.TryGetValue(job.Text, out dt) && dt != job.Text)
+                {
+                    dt = ApplyGlossary(dt, job.Text);
+                    Record(job.Text, dt, "cache", job.Sender);
+                    ApplyToWaiters(job.Inst, job.Text, dt);
+                    continue;
+                }
+                if (UseBuiltinDict && Dict.TryGetValue(job.Text, out dt) && dt != job.Text)
+                {
+                    dt = ApplyGlossary(dt, job.Text);
+                    Record(job.Text, dt, "dict", job.Sender);
+                    ApplyToWaiters(job.Inst, job.Text, dt);
+                    continue;
+                }
                 if (!OnlineEnabled) continue;
                 float until;
                 if (FailedUntil.TryGetValue(job.Text, out until) && Time.realtimeSinceStartup < until) continue;
@@ -1510,13 +1618,20 @@ namespace InGameTranslate
                     FailCount.TryGetValue(r.Original, out n);
                     n++;
                     FailCount[r.Original] = n;
-                    FailedUntil[r.Original] = Time.realtimeSinceStartup
-                        + (n >= MAX_RETRY ? 600f : RETRY_DELAY);
-                    if (Verbose) MelonLogger.Msg("[InGameTranslate] failed (attempt " + n + "), will retry: " + Trunc(r.Original));
+                    float nowF = Time.realtimeSinceStartup;
+                    float delay = (n <= 1) ? 3f : ((n == 2) ? 6f : ((n == 3) ? 12f : ((n == 4) ? 24f : 60f)));
+                    FailedUntil[r.Original] = nowF + delay;
+                    if (hasWaiters && list != null && list.Count > 0)
+                    {
+                        Waiters[r.Original] = list;   // keep labels registered for the next retry
+                        RetryAt[r.Original] = nowF + delay;
+                    }
+                    if (Verbose) MelonLogger.Msg("[InGameTranslate] failed (attempt " + n + "), retry in " + delay.ToString("0") + "s: " + Trunc(r.Original));
                     continue;
                 }
                 FailCount.Remove(r.Original);
                 FailedUntil.Remove(r.Original);
+                RetryAt.Remove(r.Original);
 
                 Cache[r.Original] = r.Value;
                 Translated.Add(r.Value);
@@ -1743,15 +1858,17 @@ namespace InGameTranslate
 
         private static bool NeedsTranslation(string s)
         {
-            if (s.IndexOf('<') >= 0) return false;           // TMP rich text / tags: skip in v0.1
-            if (s.IndexOf("http://", StringComparison.OrdinalIgnoreCase) >= 0) return false;
-            if (s.IndexOf("https://", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            // 2026-12-21: only real TMP tags are ignored. Previously ANY '<' skipped the text, so
+            // English chat with a "<3" heart (e.g. "tyy <3") was never translated.
+            string plain = StripTags(s);
+            if (plain.IndexOf("http://", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            if (plain.IndexOf("https://", StringComparison.OrdinalIgnoreCase) >= 0) return false;
 
             bool hasHan = false, hasForeign = false;
             int latinRun = 0, maxLatinRun = 0;
-            for (int i = 0; i < s.Length; i++)
+            for (int i = 0; i < plain.Length; i++)
             {
-                char c = s[i];
+                char c = plain[i];
                 if (IsForeignLetter(c)) hasForeign = true;
                 else if (c >= '\u4e00' && c <= '\u9fff') hasHan = true;
 
@@ -1763,16 +1880,82 @@ namespace InGameTranslate
                 else latinRun = 0;
             }
             if (hasForeign) return true;                     // Japanese / Korean / etc.
-            if (hasHan) return LooksLikeJapaneseHan(s);       // pure-Han Japanese ("12時間", "大丈夫")
+            if (hasHan) return LooksLikeJapaneseHan(plain);  // pure-Han Japanese ("12時間", "大丈夫")
             return maxLatinRun >= 3;                         // English / other latin text
         }
 
+        // ---------- TMP rich-text tag helpers (v0.9.89) ----------
+
+        /// <summary>True when s[i] starts a TMP rich-text tag (&lt;color=#fff&gt;, &lt;/color&gt;,
+        /// &lt;sprite name="x"&gt;, &lt;size=20&gt;, ...). A plain "&lt;3" is NOT a tag.</summary>
+        private static bool IsTmpTagAt(string s, int i, out int end)
+        {
+            end = -1;
+            int n = s.Length;
+            if (i < 0 || i >= n || s[i] != '<') return false;
+            int j = i + 1;
+            if (j < n && s[j] == '/') j++;
+            if (j >= n) return false;
+            char c0 = s[j];
+            if (!((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z'))) return false;
+            int limit = Math.Min(n, i + 96);
+            for (int k = j; k < limit; k++)
+            {
+                char c = s[k];
+                if (c == '>') { end = k; return true; }
+                if (c == '<' || c == '\n' || c == '\r') return false;
+            }
+            return false;
+        }
+
+        private static string StripTags(string s)
+        {
+            if (string.IsNullOrEmpty(s) || s.IndexOf('<') < 0) return s;
+            int n = s.Length, end;
+            StringBuilder sb = null;
+            for (int i = 0; i < n; i++)
+            {
+                if (s[i] == '<' && IsTmpTagAt(s, i, out end))
+                {
+                    if (sb == null) { sb = new StringBuilder(n); sb.Append(s, 0, i); }
+                    i = end;
+                    continue;
+                }
+                if (sb != null) sb.Append(s[i]);
+            }
+            return sb == null ? s : sb.ToString();
+        }
+
+        private static string MaskTags(string text, List<KeyValuePair<string, string>> map)
+        {
+            if (string.IsNullOrEmpty(text) || text.IndexOf('<') < 0) return text;
+            int n = text.Length, end;
+            StringBuilder sb = null;
+            for (int i = 0; i < n; i++)
+            {
+                if (text[i] == '<' && IsTmpTagAt(text, i, out end))
+                {
+                    if (sb == null) { sb = new StringBuilder(n + 16); sb.Append(text, 0, i); }
+                    int idx = map.Count;
+                    string marker;
+                    do { marker = "[" + idx + "]"; idx++; }
+                    while (text.IndexOf(marker, StringComparison.Ordinal) >= 0 || MarkerUsed(map, marker));
+                    map.Add(new KeyValuePair<string, string>(marker, text.Substring(i, end - i + 1)));
+                    sb.Append(marker);
+                    i = end;
+                    continue;
+                }
+                if (sb != null) sb.Append(text[i]);
+            }
+            return sb == null ? text : sb.ToString();
+        }
+
         // Pure-Han Japanese never gets kana, so the old "has Han => Chinese" rule swallowed it
-        // (short nameplate labels stayed untranslated).
-        // KEEP THIS LIST STRICT: only spellings that Simplified Chinese does not normally use;
-        // common Chinese words must not be listed here or normal Chinese sentences get
-        // rewritten as Japanese by the engine.
-        //
+        // (a nameplate status of "12時間" stayed untranslated, user report 2026-10-22).
+        // KEEP THIS LIST STRICT: only spellings that Simplified Chinese does not normally use.
+        // The first version contained 起床/画面/背景/通知/... and translated a normal Chinese
+        // sentence ("...又要很早的起床") as Japanese, which the engine then rewrote
+        // ("中文字幕：...又要做的起床", user report 2026-10-23).
         private static readonly string[] JaHanWords = {
             "\u6642\u9593", "\u5206\u9593", "\u9031\u9593", "\u7121\u7406", "\u5927\u4e08\u592b", "\u672c\u5f53",
             "\u5143\u6c17", "\u4e88\u5b9a", "\u4e00\u7dd2", "\u5927\u5909", "\u52df\u96c6", "\u5f85\u6a5f",
@@ -1975,6 +2158,7 @@ namespace InGameTranslate
                     if (t.IndexOf("MYMEMORY WARNING", StringComparison.OrdinalIgnoreCase) >= 0) return null;
                     if (t.IndexOf("QUERY LENGTH LIMIT", StringComparison.OrdinalIgnoreCase) >= 0) return null;
                     if (t.IndexOf("INVALID", StringComparison.OrdinalIgnoreCase) >= 0 && t.Length < 40) return null;
+                    try { t = System.Net.WebUtility.HtmlDecode(t); } catch { }
                     return t.Trim();
                 }
             }
@@ -2063,8 +2247,8 @@ namespace InGameTranslate
             string r = null;
             // Force from=zh-CHS: the source is Chinese with a few target-language words injected by
             // the fix table. With from=auto the engine sometimes classified the mixed string as
-            // Japanese and returned it UNCHANGED (type ja2ja) - e.g. a mixed sentence with
-            // injected target-language words came back unchanged.
+            // Japanese (guessLanguage=ja) and returned it UNCHANGED (type ja2ja) - e.g.
+            // "升级小鸟4.0!" -> gloss -> "升级コトリ4.0!" -> auto -> "升级コトリ4.0!" (升级 never translated).
             try { r = OnlineTranslate(src, "zh-CHS", to); } catch { }
             if (!string.IsNullOrEmpty(r))
             {

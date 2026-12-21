@@ -8,7 +8,7 @@ using ModSettingsHub.Api;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-[assembly: MelonInfo(typeof(InGameTranslate.InGameTranslateMod), "\u5185\u7f6e\u7ffb\u8bd1", "0.9.88", "XingMang")]
+[assembly: MelonInfo(typeof(InGameTranslate.InGameTranslateMod), "\u5185\u7f6e\u7ffb\u8bd1", "0.9.89", "XingMang")]
 [assembly: MelonGame("gogh Japan", "gogh")]
 
 namespace InGameTranslate
